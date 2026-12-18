@@ -1,0 +1,45 @@
+{
+    "name": "libjpegxt",
+    "version": "1.0.0",
+    "description": "JPEG XT decoder (HDR, lossless, alpha), and JPEG beyond baseline",
+    "filters": [
+        "jxtdec"
+    ],
+    "help": "This filter decodes JPEG XT (ISO/IEC 18477) images, with their HDR, lossless and opacity layers, and the JPEG processes beyond baseline (12 bits, lossless, hierarchical), using libjpeg-xt.",
+    "support": [
+        "image"
+    ],
+    "sources": "https://github.com/Bevara/libjpegxt",
+    "projects": [
+        "gpac",
+        "libjpeg-xt"
+    ],
+    "filter_source": {
+        "jxtdec": "dec_jxt.c"
+    },
+    "extension": {
+        "jpg": "img",
+        "jpeg": "img",
+        "jpe": "img",
+        "jfif": "img",
+        "jxt": "img"
+    },
+    "using": [
+        "mm_solver_minimal_1.0.1",
+        "mm_solver_1.0.1",
+        "mm_solver_1.0.2",
+        "mm_solver_1.0.3",
+        "mm_solver_1.0.4",
+        "mm_solver_1.0.5",
+        "mm_solver_1.0.6",
+        "mm_solver_1.0.7",
+        "mm_solver_1.0.8",
+        "mm_solver_1.0.9",
+        "mm_solver_1.0.10"
+    ],
+    "patents": {
+        "status": "under-review",
+        "note": "JPEG XT: the reference software refuses to encode HDR profiles A and B, citing patent rights; profiles C and D, the lossless and the opacity layers are decoded too",
+        "checked": "2026-12-18"
+    }
+}
