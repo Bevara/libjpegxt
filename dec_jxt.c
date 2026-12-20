@@ -10,6 +10,10 @@
  *  opacity - and the JPEG processes that are not baseline (12 bits, lossless,
  *  hierarchical). The library calls live in jxt_decode.cpp, which sees none
  *  of GPAC - see jxt_decode.h.
+ *
+ *  It also takes a JPEG stream from a demultiplexer (a DICOM frame), whose
+ *  properties it keeps; when that source declares 16-bit grey, grey
+ *  pictures leave as such, with all their bits, for a windowing filter.
  */
 
 #include <gpac/filters.h>
@@ -19,14 +23,24 @@
 
 #include "jxt_decode.h"
 
+/* 16-bit grey, little endian, the stored value right-aligned: GPAC has no
+ * such format, the DICOM demultiplexer and the windowing filter share it by
+ * this value */
+#ifndef GF_PIXEL_GREY16
+#define GF_PIXEL_GREY16 GF_4CC('G', 'R', '1', '6')
+#endif
+
 typedef struct
 {
 	GF_FilterPid *ipid, *opid;
+	/* fed by a demultiplexer rather than a file, and asked for 16-bit grey */
+	Bool stream, grey16;
 } GF_JXTDecCtx;
 
 static GF_Err jxtdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_remove)
 {
 	GF_JXTDecCtx *ctx = (GF_JXTDecCtx *)gf_filter_get_udta(filter);
+	const GF_PropertyValue *p;
 
 	if (is_remove)
 	{
@@ -47,9 +61,23 @@ static GF_Err jxtdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is
 	if (!ctx->opid)
 		ctx->opid = gf_filter_pid_new(filter);
 
+	p = gf_filter_pid_get_property(pid, GF_PROP_PID_STREAM_TYPE);
+	ctx->stream = (p && p->value.uint == GF_STREAM_VISUAL) ? GF_TRUE : GF_FALSE;
+	if (ctx->stream)
+	{
+		/* the size and the display properties of the source go on: the graph
+		 * is resolved from what the pid says now */
+		u32 width;
+		gf_filter_pid_copy_properties(ctx->opid, pid);
+		p = gf_filter_pid_get_property(pid, GF_PROP_PID_PIXFMT);
+		ctx->grey16 = (p && p->value.uint == GF_PIXEL_GREY16) ? GF_TRUE : GF_FALSE;
+		p = gf_filter_pid_get_property(pid, GF_PROP_PID_WIDTH);
+		width = p ? p->value.uint : 0;
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_STRIDE, &PROP_UINT(width * (ctx->grey16 ? 2 : 3)));
+	}
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_STREAM_TYPE, &PROP_UINT(GF_STREAM_VISUAL));
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_CODECID, &PROP_UINT(GF_CODECID_RAW));
-	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_PIXFMT, &PROP_UINT(GF_PIXEL_RGB));
+	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_PIXFMT, &PROP_UINT(ctx->grey16 ? GF_PIXEL_GREY16 : GF_PIXEL_RGB));
 
 	return GF_OK;
 }
@@ -98,6 +126,39 @@ static GF_Err jxtdec_process(GF_Filter *filter)
 		return GF_NON_COMPLIANT_BITSTREAM;
 	}
 
+	if (ctx->grey16 && picture.components == 1 && picture.type != JXT_SAMPLES_FLOAT && !picture.alpha)
+	{
+		/* the samples as they are, little endian */
+		u32 i, n = picture.width * picture.height;
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_WIDTH, &PROP_UINT(picture.width));
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_HEIGHT, &PROP_UINT(picture.height));
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_STRIDE, &PROP_UINT(picture.width * 2));
+		dst_pck = gf_filter_pck_new_alloc(ctx->opid, n * 2, &output);
+		if (!dst_pck)
+		{
+			jxt_free(&picture);
+			return GF_OUT_OF_MEM;
+		}
+		for (i = 0; i < n; i++)
+		{
+			unsigned int v = (picture.type == JXT_SAMPLES_16) ? ((unsigned short *)picture.samples)[i] : ((unsigned char *)picture.samples)[i];
+			output[2 * i] = (u8)(v & 0xFF);
+			output[2 * i + 1] = (u8)(v >> 8);
+		}
+		jxt_free(&picture);
+		gf_filter_pck_set_cts(dst_pck, 0);
+		gf_filter_pck_set_sap(dst_pck, GF_FILTER_SAP_1);
+		gf_filter_pck_send(dst_pck);
+		gf_filter_pid_set_eos(ctx->opid);
+		return GF_EOS;
+	}
+	if (ctx->grey16)
+	{
+		/* not a grey picture after all: RGB, which the windowing filter does
+		 * not take - the graph has to be resolved again */
+		ctx->grey16 = GF_FALSE;
+	}
+
 	if (picture.type == JXT_SAMPLES_FLOAT)
 		GF_LOG(GF_LOG_INFO, GF_LOG_CODEC, ("[JXTDec] High dynamic range picture, shown at exposure 0\n"));
 	rgb = jxt_to_rgb(&picture);
@@ -136,6 +197,13 @@ static const GF_FilterCapability JXTDecCaps[] =
 		CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_FILE),
 		CAP_STRING(GF_CAPS_INPUT, GF_PROP_PID_FILE_EXT, "jpg|jpeg|jpe|jfif|jxt"),
 		CAP_STRING(GF_CAPS_INPUT, GF_PROP_PID_MIME, "image/jpeg|image/jxt"),
+		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
+		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, GF_CODECID_RAW),
+		{0},
+		/* a JPEG stream, one picture per packet: what a DICOM demultiplexer sends */
+		CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
+		CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_CODECID_JPEG),
+		CAP_BOOL(GF_CAPS_INPUT_EXCLUDED, GF_PROP_PID_UNFRAMED, GF_TRUE),
 		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
 		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, GF_CODECID_RAW),
 };

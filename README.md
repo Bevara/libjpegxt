@@ -11,6 +11,15 @@ It reads ordinary JPEG files too, baseline and progressive, in grey or in colour
 
 It is licensed as a whole under the GNU General Public License, version 3 or later, as libjpeg-xt is: see [LICENCE](LICENCE).
 
+## JPEG streams from a demultiplexer
+
+Besides whole files, the filter takes a JPEG stream (`GF_CODECID_JPEG`, one
+picture per packet), which is what the `dicom` filter sends for the JPEG
+transfer syntaxes - baseline, 12-bit extended and lossless. The properties
+of the source are kept. When it declares the pixel format
+`GF_4CC('G','R','1','6')` (16-bit grey, little endian), grey pictures leave
+in that format with all their bits, for the `greywin` filter to window.
+
 ## Requirements
 
 [CMake](https://cmake.org/) is used as a build system. To install it, follow

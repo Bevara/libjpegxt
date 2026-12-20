@@ -1,6 +1,6 @@
 {
     "name": "libjpegxt",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "JPEG XT decoder (HDR, lossless, alpha), and JPEG beyond baseline",
     "filters": [
         "jxtdec"
